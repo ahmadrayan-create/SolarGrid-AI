@@ -1,0 +1,307 @@
+{
+  "campus_name": "Air University Multan Campus - Dept. of CS",
+  "solar_capacity_kw": 60.0,
+  "generator_capacity_kw": 45.0,
+  "tariffs": {
+    "wapda_normal_pkr": 54.0,
+    "wapda_peak_pkr": 68.0,
+    "peak_hours": [
+      13,
+      14,
+      15
+    ],
+    "diesel_pkr_per_kwh": 115.0,
+    "diesel_liters_per_kwh": 0.34,
+    "diesel_price_per_liter": 310.0,
+    "solar_marginal_pkr": 0.0
+  },
+  "time_slots": [
+    {
+      "index": 0,
+      "hour": 8,
+      "label": "08:00 - 09:00"
+    },
+    {
+      "index": 1,
+      "hour": 9,
+      "label": "09:00 - 10:00"
+    },
+    {
+      "index": 2,
+      "hour": 10,
+      "label": "10:00 - 11:00"
+    },
+    {
+      "index": 3,
+      "hour": 11,
+      "label": "11:00 - 12:00"
+    },
+    {
+      "index": 4,
+      "hour": 12,
+      "label": "12:00 - 13:00"
+    },
+    {
+      "index": 5,
+      "hour": 13,
+      "label": "13:00 - 14:00"
+    },
+    {
+      "index": 6,
+      "hour": 14,
+      "label": "14:00 - 15:00"
+    },
+    {
+      "index": 7,
+      "hour": 15,
+      "label": "15:00 - 16:00"
+    }
+  ],
+  "default_outages": {
+    "F1": [
+      14
+    ],
+    "F2": [
+      8,
+      15
+    ]
+  },
+  "rooms": [
+    {
+      "id": "LAB-AI",
+      "name": "AI & GPU Lab",
+      "type": "lab",
+      "feeder": "F2",
+      "load_kw": 18.0,
+      "has_generator": true,
+      "capacity": 45
+    },
+    {
+      "id": "LAB-NET",
+      "name": "Networking Lab",
+      "type": "lab",
+      "feeder": "F2",
+      "load_kw": 13.5,
+      "has_generator": true,
+      "capacity": 40
+    },
+    {
+      "id": "LAB-DSA",
+      "name": "DSA & Systems Lab",
+      "type": "lab",
+      "feeder": "F2",
+      "load_kw": 12.0,
+      "has_generator": true,
+      "capacity": 45
+    },
+    {
+      "id": "LAB-DB",
+      "name": "Database & Web Lab",
+      "type": "lab",
+      "feeder": "F2",
+      "load_kw": 10.5,
+      "has_generator": false,
+      "capacity": 40
+    },
+    {
+      "id": "CR-101",
+      "name": "Room 101 (Block A)",
+      "type": "classroom",
+      "feeder": "F1",
+      "load_kw": 2.5,
+      "has_generator": true,
+      "capacity": 60
+    },
+    {
+      "id": "CR-102",
+      "name": "Room 102 (Block A)",
+      "type": "classroom",
+      "feeder": "F1",
+      "load_kw": 2.5,
+      "has_generator": true,
+      "capacity": 60
+    },
+    {
+      "id": "CR-103",
+      "name": "Room 103 (Block B)",
+      "type": "classroom",
+      "feeder": "F1",
+      "load_kw": 2.2,
+      "has_generator": false,
+      "capacity": 50
+    },
+    {
+      "id": "CR-201",
+      "name": "Seminar Hall 201",
+      "type": "classroom",
+      "feeder": "F1",
+      "load_kw": 3.5,
+      "has_generator": true,
+      "capacity": 80
+    }
+  ],
+  "courses": [
+    {
+      "id": "C01",
+      "code": "CS344L",
+      "title": "Artificial Intelligence Lab",
+      "instructor": "Abdul Qadeer",
+      "batch": "BSCS-5A",
+      "type": "lab",
+      "base_load_kw": 18.0
+    },
+    {
+      "id": "C02",
+      "code": "CS344L",
+      "title": "Artificial Intelligence Lab",
+      "instructor": "Abdul Qadeer",
+      "batch": "BSCS-5B",
+      "type": "lab",
+      "base_load_kw": 18.0
+    },
+    {
+      "id": "C03",
+      "code": "CS344",
+      "title": "Artificial Intelligence",
+      "instructor": "Abdul Qadeer",
+      "batch": "BSCS-5A",
+      "type": "classroom",
+      "base_load_kw": 2.5
+    },
+    {
+      "id": "C04",
+      "code": "CS344",
+      "title": "Artificial Intelligence",
+      "instructor": "Abdul Qadeer",
+      "batch": "BSCS-5B",
+      "type": "classroom",
+      "base_load_kw": 2.5
+    },
+    {
+      "id": "C05",
+      "code": "CS312L",
+      "title": "Computer Networks Lab",
+      "instructor": "Sir Mughees",
+      "batch": "BSCS-5A",
+      "type": "lab",
+      "base_load_kw": 13.5
+    },
+    {
+      "id": "C06",
+      "code": "CS312L",
+      "title": "Computer Networks Lab",
+      "instructor": "Sir Mughees",
+      "batch": "BSCS-5B",
+      "type": "lab",
+      "base_load_kw": 13.5
+    },
+    {
+      "id": "C07",
+      "code": "CS226L",
+      "title": "Assembly & COAL Lab",
+      "instructor": "Ms. Mamoona",
+      "batch": "BSCS-3A",
+      "type": "lab",
+      "base_load_kw": 12.0
+    },
+    {
+      "id": "C08",
+      "code": "CS226",
+      "title": "Computer Org & Assembly",
+      "instructor": "Ms. Mamoona",
+      "batch": "BSCS-3A",
+      "type": "classroom",
+      "base_load_kw": 2.5
+    },
+    {
+      "id": "C09",
+      "code": "CS214L",
+      "title": "Data Structures Lab",
+      "instructor": "Dr. Kamran",
+      "batch": "BSCS-3A",
+      "type": "lab",
+      "base_load_kw": 12.0
+    },
+    {
+      "id": "C10",
+      "code": "CS214",
+      "title": "Data Structures & Algorithms",
+      "instructor": "Dr. Kamran",
+      "batch": "BSCS-3A",
+      "type": "classroom",
+      "base_load_kw": 2.5
+    },
+    {
+      "id": "C11",
+      "code": "CS320L",
+      "title": "Full Stack & DB Lab",
+      "instructor": "Prof. Rashaf",
+      "batch": "BSCS-5A",
+      "type": "lab",
+      "base_load_kw": 10.5
+    },
+    {
+      "id": "C12",
+      "code": "CS320",
+      "title": "Software Engineering",
+      "instructor": "Prof. Rashaf",
+      "batch": "BSCS-5B",
+      "type": "classroom",
+      "base_load_kw": 2.5
+    },
+    {
+      "id": "C13",
+      "code": "CS401L",
+      "title": "Deep Learning & Vision Lab",
+      "instructor": "Dr. Ammara",
+      "batch": "BSCS-7A",
+      "type": "lab",
+      "base_load_kw": 18.0
+    },
+    {
+      "id": "C14",
+      "code": "CS401",
+      "title": "Machine Learning Systems",
+      "instructor": "Dr. Ammara",
+      "batch": "BSCS-7A",
+      "type": "classroom",
+      "base_load_kw": 3.0
+    },
+    {
+      "id": "C15",
+      "code": "CS330",
+      "title": "Operating Systems",
+      "instructor": "Sir Usman",
+      "batch": "BSCS-5A",
+      "type": "classroom",
+      "base_load_kw": 2.5
+    },
+    {
+      "id": "C16",
+      "code": "CS330",
+      "title": "Operating Systems",
+      "instructor": "Sir Usman",
+      "batch": "BSCS-5B",
+      "type": "classroom",
+      "base_load_kw": 2.5
+    },
+    {
+      "id": "C17",
+      "code": "CS410L",
+      "title": "Information Security Lab",
+      "instructor": "Ms. Ayesha",
+      "batch": "BSCS-7A",
+      "type": "lab",
+      "base_load_kw": 12.0
+    },
+    {
+      "id": "C18",
+      "code": "MT205",
+      "title": "Probability & Statistics",
+      "instructor": "Dr. Ammara",
+      "batch": "BSCS-3A",
+      "type": "classroom",
+      "base_load_kw": 2.5
+    }
+  ]
+}
