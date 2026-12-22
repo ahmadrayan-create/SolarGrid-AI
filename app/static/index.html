@@ -1,185 +1,203 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SolarGrid-AI | Campus Power-Aware Timetable Optimizer</title>
+  <meta name="theme-color" content="#101820" />
+  <title>SolarGrid-AI | Campus Energy Command Center</title>
+  <link rel="icon" href="data:," />
   <link rel="stylesheet" href="/static/styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="/static/app.js" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to dashboard</a>
   <header class="topbar">
     <div class="brand">
-      <div class="logo-dot">SG</div>
+      <span class="brand-mark" aria-hidden="true">SG</span>
       <div>
-        <h1>SolarGrid-AI</h1>
-        <p class="subtitle">Solar-First Campus &amp; Hostel Power-Aware Timetable Optimizer &bull; Air University Multan (CS344)</p>
+        <p class="eyebrow">AIR UNIVERSITY · MULTAN</p>
+        <h1>SolarGrid <span>command center</span></h1>
       </div>
     </div>
-    <div class="team-badge">
-      <span>Ahmad Rayan Qasim (243557) &amp; Muzayyab Rehman (243591)</span>
-      <a href="/docs" target="_blank" class="api-link">FastAPI Docs</a>
+    <div class="header-actions">
+      <span class="live-status"><span class="status-dot" aria-hidden="true"></span> Local system</span>
+      <button id="themeToggle" class="button button-quiet" type="button" aria-pressed="false">
+        <span aria-hidden="true">◐</span> <span id="themeLabel">Use light theme</span>
+      </button>
+      <a class="button button-outline" href="/docs">API guide <span aria-hidden="true">↗</span></a>
     </div>
   </header>
 
-  <main class="layout">
-    <aside class="sidebar">
-      <section class="card">
-        <h2>Weather &amp; Microgrid Inputs</h2>
-        <div class="field">
-          <label for="season">Season (Multan Profile)</label>
-          <select id="season">
+  <main id="main" class="page-shell">
+    <section class="intro-row" aria-labelledby="page-title">
+      <div>
+        <p class="eyebrow">SOLAR-FIRST TIMETABLE · AI EXPLAINED</p>
+        <h2 id="page-title">Make every class hour count.</h2>
+        <p class="intro-copy">See how sunlight, room rules, and power alerts work together to plan a smarter campus day.</p>
+      </div>
+      <div class="today-chip"><span aria-hidden="true">☀</span> Eight teaching hours · 08:00–16:00</div>
+    </section>
+
+    <section class="pipeline-panel panel" aria-labelledby="pipeline-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">WHAT THE AI IS DOING</p>
+          <h2 id="pipeline-title">Four steps. One smarter schedule.</h2>
+        </div>
+        <span id="pipelineStatus" class="status-label" aria-live="polite">Waiting to start</span>
+      </div>
+      <ol class="pipeline-list">
+        <li class="pipeline-step" id="stepForecast" data-state="waiting">
+          <span class="step-number">01</span>
+          <div><h3>Sun forecast</h3><p id="stepForecastText">The weather model estimates how much solar power each hour can make.</p></div>
+        </li>
+        <li class="pipeline-step" id="stepShield" data-state="waiting">
+          <span class="step-number">02</span>
+          <div><h3>Clash &amp; power shield</h3><p id="stepShieldText">The rule checker keeps teachers, classes, rooms, and outage power from clashing.</p></div>
+        </li>
+        <li class="pipeline-step" id="stepOptimizer" data-state="waiting">
+          <span class="step-number">03</span>
+          <div><h3>Schedule optimizer</h3><p id="stepOptimizerText">The optimizer searches for a lower-cost timetable that uses more sunlight.</p></div>
+        </li>
+        <li class="pipeline-step" id="stepCrisis" data-state="waiting">
+          <span class="step-number">04</span>
+          <div><h3>Crisis agent</h3><p id="stepCrisisText">Ready to turn a plain-language outage alert into new schedule rules.</p></div>
+        </li>
+      </ol>
+    </section>
+
+    <section id="errorBanner" class="error-banner" role="alert" aria-live="assertive" hidden>
+      <div><strong id="errorTitle">Something needs attention.</strong><p id="errorMessage"></p></div>
+      <button id="retryButton" class="button button-danger" type="button">Retry</button>
+    </section>
+    <p id="chartNotice" class="notice-banner" role="status" hidden></p>
+
+    <div class="dashboard-grid">
+      <aside class="controls-column" aria-label="Schedule controls">
+        <section class="panel controls-panel" aria-labelledby="controls-title">
+          <div class="section-heading">
+            <div><p class="eyebrow">SET THE SCENE</p><h2 id="controls-title">Weather &amp; power</h2></div>
+            <span class="panel-icon" aria-hidden="true">☼</span>
+          </div>
+          <label class="field-label" for="season">Season in Multan</label>
+          <select id="season" class="field-control">
             <option value="Summer" selected>Summer</option>
             <option value="Spring">Spring</option>
             <option value="Monsoon">Monsoon</option>
             <option value="Winter">Winter</option>
           </select>
-        </div>
 
-        <div class="field">
-          <label for="temp">Ambient Temp: <strong id="tempVal">38</strong> &deg;C</label>
-          <input type="range" id="temp" min="10" max="48" value="38" />
-        </div>
+          <div class="range-field">
+            <label for="temp">Temperature <output id="tempVal" for="temp">38</output> °C</label>
+            <input type="range" id="temp" min="5" max="55" value="38" />
+            <div class="range-limits"><span>5 °C</span><span>55 °C</span></div>
+          </div>
+          <div class="range-field">
+            <label for="cloud">Cloud cover <output id="cloudVal" for="cloud">15</output>%</label>
+            <input type="range" id="cloud" min="0" max="100" value="15" />
+            <div class="range-limits"><span>Clear</span><span>Full cloud</span></div>
+          </div>
+          <div class="range-field">
+            <label for="humidity">Humidity <output id="humidityVal" for="humidity">35</output>%</label>
+            <input type="range" id="humidity" min="5" max="100" value="35" />
+            <div class="range-limits"><span>5%</span><span>100%</span></div>
+          </div>
+          <div class="range-field">
+            <label for="generations">Search effort <output id="genVal" for="generations">110</output> rounds</label>
+            <input type="range" id="generations" min="20" max="300" step="10" value="110" />
+            <div class="range-limits"><span>20 rounds</span><span>300 rounds</span></div>
+          </div>
 
-        <div class="field">
-          <label for="cloud">Cloud Cover: <strong id="cloudVal">15</strong>%</label>
-          <input type="range" id="cloud" min="0" max="95" value="15" />
-        </div>
+          <fieldset class="outage-group">
+            <legend>F1 · Academic block outage hours</legend>
+            <div class="hour-pills" id="f1Outages" aria-label="Toggle F1 outage hours"></div>
+          </fieldset>
+          <fieldset class="outage-group">
+            <legend>F2 · Computer lab outage hours</legend>
+            <div class="hour-pills" id="f2Outages" aria-label="Toggle F2 outage hours"></div>
+          </fieldset>
+          <button id="optimizeBtn" class="button button-primary button-wide" type="button">
+            <span aria-hidden="true">✦</span> Build my timetable
+          </button>
+          <p class="helper-copy">The schedule uses one-hour slots from 08:00 to 16:00.</p>
+        </section>
 
-        <div class="field">
-          <label for="humidity">Humidity: <strong id="humidityVal">35</strong>%</label>
-          <input type="range" id="humidity" min="15" max="90" value="35" />
-        </div>
+        <section class="panel crisis-panel" aria-labelledby="crisis-title">
+          <div class="section-heading">
+            <div><p class="eyebrow">TRY A WHAT-IF</p><h2 id="crisis-title">Crisis simulator</h2></div>
+            <span class="panel-icon" aria-hidden="true">⚡</span>
+          </div>
+          <p class="helper-copy">Pick an alert or write your own. The agent reads it, then the schedule adapts.</p>
+          <div class="preset-list" aria-label="Crisis examples">
+            <button class="preset-btn" type="button" data-msg="Dust storm hit Multan, solar dropped by 60% and Feeder 2 tripped from 12 PM to 3 PM">Dust storm + lab feeder trip</button>
+            <button class="preset-btn" type="button" data-msg="Sir Abdul Qadeer is unavailable after 1 PM and cloud cover reached 75%">Teacher away + heavy clouds</button>
+            <button class="preset-btn" type="button" data-msg="Inverter fault reduced solar capacity to 35% and Feeder 1 tripped from 10 AM to 12 PM">Inverter fault + class block trip</button>
+          </div>
+          <label class="field-label" for="crisisInput">Your alert</label>
+          <textarea id="crisisInput" class="field-control" rows="3" minlength="3" placeholder="For example: Feeder 2 tripped from 12 PM to 3 PM"></textarea>
+          <button id="crisisBtn" class="button button-danger button-wide" type="button">Re-plan for this alert</button>
+          <section id="crisisResultBox" class="crisis-result" aria-live="polite" aria-label="Crisis results" hidden>
+            <h3 id="crisisResultTitle"></h3>
+            <p id="crisisResultSummary"></p>
+            <p id="crisisResultMode" class="helper-copy"></p>
+            <h4>What moved and why</h4>
+            <ul id="crisisShiftList" class="shift-list"></ul>
+            <details><summary>Parsed schedule rules</summary><pre id="crisisDetails"></pre></details>
+          </section>
+        </section>
 
-        <div class="field">
-          <label for="generations">GA Generations: <strong id="genVal">110</strong></label>
-          <input type="range" id="generations" min="40" max="200" step="10" value="110" />
-        </div>
+        <section class="panel metrics-panel" aria-labelledby="metrics-title">
+          <p class="eyebrow">MODEL CHECKUP</p>
+          <h2 id="metrics-title">Solar forecast notes</h2>
+          <div id="mlMetricsBox" class="metrics-box" aria-live="polite">
+            <span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line short"></span>
+          </div>
+        </section>
+      </aside>
 
-        <div class="field">
-          <label>Feeder F1 Outage Hours (Academic Block)</label>
-          <div class="hour-pills" id="f1Outages"></div>
-        </div>
+      <section class="results-column" aria-label="Schedule results">
+        <section class="kpi-grid" aria-label="Schedule summary">
+          <article class="kpi-card kpi-solar"><span class="kpi-icon" aria-hidden="true">☀</span><p>Solar self-consumption</p><strong id="kpiSolar">--%</strong><span id="kpiSolarSub" class="kpi-note">Share of scheduled energy</span></article>
+          <article class="kpi-card kpi-cost"><span class="kpi-icon" aria-hidden="true">▤</span><p>Estimated weekly cost</p><strong id="kpiWeeklyCost">PKR --</strong><span class="kpi-note">Daily estimate × 7 days</span></article>
+          <article class="kpi-card kpi-savings"><span class="kpi-icon" aria-hidden="true">↘</span><p>Weekly savings vs. baseline</p><strong id="kpiSavings">PKR --</strong><span id="kpiSavingsSub" class="kpi-note">Compared with a simple timetable</span></article>
+          <article class="kpi-card kpi-clashes"><span class="kpi-icon" aria-hidden="true">✓</span><p>Hard clashes</p><strong id="kpiViolations">--</strong><span id="kpiClashBadge" class="text-badge">Waiting for schedule</span></article>
+        </section>
 
-        <div class="field">
-          <label>Feeder F2 Outage Hours (Computer Labs)</label>
-          <div class="hour-pills" id="f2Outages"></div>
-        </div>
+        <section class="charts-grid" aria-label="Energy and optimizer charts">
+          <article class="panel chart-panel">
+            <div class="section-heading"><div><p class="eyebrow">POWER THROUGH THE DAY</p><h2>Sunlight vs. campus load</h2></div><span id="solarChartMode" class="chart-mode">Hourly · kW</span></div>
+            <p id="solarChartDescription" class="chart-description">A brighter line means more solar power is available.</p>
+            <div class="chart-wrap"><canvas id="solarLoadChart" role="img" aria-label="Hourly solar and campus load chart"></canvas><svg id="solarLoadFallback" class="fallback-chart" role="img" aria-label="Hourly solar and campus load chart" hidden></svg></div>
+          </article>
+          <article class="panel chart-panel">
+            <div class="section-heading"><div><p class="eyebrow">HOW THE SEARCH IMPROVED</p><h2>Optimizer progress</h2></div><span id="gaChartMode" class="chart-mode">By round</span></div>
+            <p id="gaChartDescription" class="chart-description">The best score should rise as the search tries new timetables.</p>
+            <div class="chart-wrap"><canvas id="gaChart" role="img" aria-label="Genetic optimizer progress chart"></canvas><svg id="gaFallback" class="fallback-chart" role="img" aria-label="Genetic optimizer progress chart" hidden></svg></div>
+          </article>
+        </section>
 
-        <button id="optimizeBtn" class="btn-primary">Optimize Solar Timetable</button>
+        <section class="panel timetable-panel" aria-labelledby="timetable-title">
+          <div class="section-heading timetable-heading">
+            <div><p class="eyebrow">THE PLAN</p><h2 id="timetable-title">Power-aware timetable</h2><p id="timetableCount" class="helper-copy" aria-live="polite">Waiting for first schedule…</p></div>
+            <div class="filter-row">
+              <label for="batchFilter">Batch</label><select id="batchFilter" class="field-control filter-control"><option value="ALL">All batches</option></select>
+              <label for="roomFilter">Room</label><select id="roomFilter" class="field-control filter-control"><option value="ALL">All rooms</option></select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table id="timetableTable">
+              <thead><tr><th scope="col">Time</th><th scope="col">Class</th><th scope="col">Batch</th><th scope="col">Teacher</th><th scope="col">Room</th><th scope="col">Load</th><th scope="col">Power</th></tr></thead>
+              <tbody id="timetableBody">
+                <tr class="loading-row"><td colspan="7"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line short"></span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="legend-copy"><span class="power-badge solar">☀ SOLAR</span> <span class="power-badge wapda">⚡ WAPDA</span> <span class="power-badge generator">⚙ GENERATOR</span> <span class="power-badge hybrid">◐ HYBRID</span> <span class="power-badge unpowered">! UNPOWERED</span></p>
+        </section>
       </section>
-
-      <section class="card crisis-card">
-        <h2>Live Crisis AI Agent (Week 12)</h2>
-        <p class="hint">Type a WAPDA trip, dust storm, inverter fault, or faculty absence to trigger live CSP + GA re-scheduling.</p>
-        <textarea id="crisisInput" rows="3" placeholder="e.g., Dust storm hit Multan, solar dropped by 60% and Feeder 2 tripped from 12 PM to 3 PM"></textarea>
-        <div class="presets">
-          <button class="preset-btn" data-msg="Dust storm hit Multan, solar dropped by 60% and Feeder 2 tripped from 12 PM to 3 PM">Dust Storm + F2 Trip</button>
-          <button class="preset-btn" data-msg="Sir Abdul Qadeer is unavailable after 1 PM and cloud cover reached 75%">Faculty Absent + Clouds</button>
-          <button class="preset-btn" data-msg="Inverter fault reduced solar capacity to 35% and Feeder 1 tripped from 10 AM to 12 PM">Inverter Fault + F1</button>
-        </div>
-        <button id="crisisBtn" class="btn-danger">Run Crisis Re-Optimizer</button>
-        <div id="crisisResultBox" class="crisis-output hidden"></div>
-      </section>
-
-      <section class="card">
-        <h2>ML Forecaster Metrics (Week 14)</h2>
-        <div id="mlMetricsBox" class="ml-box">Loading model metrics...</div>
-      </section>
-    </aside>
-
-    <section class="content">
-      <div class="kpi-grid">
-        <div class="kpi-card solar">
-          <span class="kpi-label">Solar Self-Consumption</span>
-          <strong id="kpiSolar" class="kpi-value">--%</strong>
-          <small id="kpiSolarSub">vs --% static baseline</small>
-        </div>
-        <div class="kpi-card savings">
-          <span class="kpi-label">Daily Energy Savings</span>
-          <strong id="kpiSavings" class="kpi-value">PKR --</strong>
-          <small id="kpiCostSub">Optimized: PKR -- / day</small>
-        </div>
-        <div class="kpi-card diesel">
-          <span class="kpi-label">Diesel Generator Saved</span>
-          <strong id="kpiDiesel" class="kpi-value">-- L</strong>
-          <small id="kpiDieselSub">Used: -- L today</small>
-        </div>
-        <div class="kpi-card csp">
-          <span class="kpi-label">CSP Hard Violations</span>
-          <strong id="kpiViolations" class="kpi-value">--</strong>
-          <small id="kpiFitnessSub">Best GA Fitness: --</small>
-        </div>
-      </div>
-
-      <div class="charts-grid">
-        <div class="card chart-card">
-          <div class="card-head">
-            <h3>Hourly Solar Output vs. Campus Load (kW)</h3>
-            <span class="tag">ML Forecast + Energy Dispatch</span>
-          </div>
-          <div class="chart-wrap">
-            <canvas id="solarLoadChart"></canvas>
-          </div>
-        </div>
-
-        <div class="card chart-card">
-          <div class="card-head">
-            <h3>Genetic Algorithm Convergence Curve</h3>
-            <span class="tag">Fitness Across Generations</span>
-          </div>
-          <div class="chart-wrap">
-            <canvas id="gaChart"></canvas>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <h3>Optimized Power-Aware Timetable</h3>
-          <div class="filters">
-            <select id="batchFilter">
-              <option value="ALL">All Batches</option>
-            </select>
-            <select id="sourceFilter">
-              <option value="ALL">All Power Sources</option>
-              <option value="SOLAR">SOLAR</option>
-              <option value="HYBRID">HYBRID</option>
-              <option value="WAPDA">WAPDA</option>
-              <option value="GENERATOR">GENERATOR</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="legend">
-          <span class="badge SOLAR">SOLAR (PKR 0/kWh)</span>
-          <span class="badge HYBRID">HYBRID (Solar + Grid)</span>
-          <span class="badge WAPDA">WAPDA Grid</span>
-          <span class="badge GENERATOR">DIESEL Backup</span>
-        </div>
-
-        <div class="table-wrap">
-          <table id="timetableTable">
-            <thead>
-              <tr>
-                <th>Time Slot</th>
-                <th>Course</th>
-                <th>Batch</th>
-                <th>Instructor</th>
-                <th>Room &amp; Feeder</th>
-                <th>Load (kW)</th>
-                <th>Power Source</th>
-              </tr>
-            </thead>
-            <tbody id="timetableBody">
-              <tr><td colspan="7" class="empty">Running initial optimization...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
+    </div>
+    <footer class="page-footer">SolarGrid-AI · A teaching demo using a sample Multan solar dataset. Weekly costs are daily estimates multiplied by seven.</footer>
   </main>
-
-  <script src="/static/app.js"></script>
 </body>
 </html>

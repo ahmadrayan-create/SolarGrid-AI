@@ -213,28 +213,29 @@ class CSPScheduler:
         ]
 
     def _fallback_greedy(self, domains, rng):
-        schedule = []
-        used_room = set()
-        used_inst = set()
-        used_batch = set()
+        assignment = {}
+        slot_loads_outage = {s["index"]: [0.0, 0.0] for s in self.slots}
         for cid, dom in domains.items():
             course = self.courses_map[cid]
             opts = list(dom)
             rng.shuffle(opts)
-            chosen = opts[0]
             for s_idx, rid in opts:
-                if (
-                    (s_idx, rid) not in used_room
-                    and (s_idx, course["instructor"]) not in used_inst
-                    and (s_idx, course["batch"]) not in used_batch
-                ):
-                    chosen = (s_idx, rid)
+                if self._is_consistent(cid, s_idx, rid, assignment, slot_loads_outage):
+                    assignment[cid] = (s_idx, rid)
+                    room = self.rooms_map[rid]
+                    hour = self.slots[s_idx]["hour"]
+                    if hour in self.outages_by_feeder.get(room["feeder"], []):
+                        load = max(float(room["load_kw"]), float(course["base_load_kw"]))
+                        load_index = 1 if room["has_generator"] else 0
+                        slot_loads_outage[s_idx][load_index] += load
                     break
-            used_room.add(chosen)
-            used_inst.add((chosen[0], course["instructor"]))
-            used_batch.add((chosen[0], course["batch"]))
-            schedule.append({"course_id": cid, "slot_index": chosen[0], "room_id": chosen[1]})
-        return schedule
+            else:
+                raise RuntimeError(f"No feasible fallback placement exists for course {cid}")
+
+        return [
+            {"course_id": cid, "slot_index": assignment[cid][0], "room_id": assignment[cid][1]}
+            for cid in domains
+        ]
 
 
 def build_naive_static_baseline(config, solar_by_hour, outages_by_feeder, unavailable_instructors=None):

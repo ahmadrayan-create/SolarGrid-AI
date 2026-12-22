@@ -1,9 +1,12 @@
 import os
 import json
-from fastapi import FastAPI
+import logging
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
 from dotenv import load_dotenv
 
 from app.schemas import OptimizeRequest, CrisisRequest, ForecastRequest
@@ -13,6 +16,7 @@ from app.ai.crisis_agent import parse_crisis_prompt
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
+logger = logging.getLogger(__name__)
 
 CONFIG_PATH = os.path.join(BASE_DIR, "data", "campus_config.json")
 STATIC_DIR = os.path.join(BASE_DIR, "app", "static")
@@ -39,6 +43,39 @@ app.add_middleware(
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 LAST_SCHEDULE_STATE = {"schedule": None, "energy": None}
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    details = [
+        {
+            "loc": list(error.get("loc", ())),
+            "message": error.get("msg", "Invalid value"),
+            "type": error.get("type", "validation_error"),
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=422,
+        content={
+            "code": "VALIDATION_ERROR",
+            "message": "Request validation failed",
+            "details": jsonable_encoder(details),
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_exception_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled request error for %s", request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "code": "INTERNAL_SERVER_ERROR",
+            "message": "An unexpected server error occurred",
+            "details": {"type": type(exc).__name__},
+        },
+    )
 
 
 @app.get("/")
@@ -155,8 +192,9 @@ def simulate_crisis(req: CrisisRequest):
         hours=hours,
     )
 
-    prev_schedule = LAST_SCHEDULE_STATE["schedule"]
-    prev_energy = LAST_SCHEDULE_STATE["energy"]
+    previous_state = LAST_SCHEDULE_STATE.copy()
+    prev_schedule = previous_state.get("schedule") or []
+    prev_energy = previous_state.get("energy")
 
     ga = GeneticScheduler(
         config=CAMPUS_CONFIG,
@@ -170,7 +208,7 @@ def simulate_crisis(req: CrisisRequest):
     result = ga.optimize()
 
     shifted_courses = []
-    if prev_schedule:
+    if prev_schedule and isinstance(prev_schedule, list):
         prev_map = {item["course_id"]: item for item in prev_schedule}
         for new_item in result["schedule"]:
             old_item = prev_map.get(new_item["course_id"])
@@ -197,6 +235,10 @@ def simulate_crisis(req: CrisisRequest):
         "outages": eff_outages,
         "solar_curve": solar_curve,
         "shifted_courses": shifted_courses,
-        "previous_cost_pkr": prev_energy["total_cost_pkr"] if prev_energy else None,
+        "previous_cost_pkr": (
+            prev_energy.get("total_cost_pkr")
+            if isinstance(prev_energy, dict)
+            else None
+        ),
         "result": result,
     }

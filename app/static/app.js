@@ -1,346 +1,611 @@
 const HOURS = [8, 9, 10, 11, 12, 13, 14, 15];
+const byId = (id) => document.getElementById(id);
+const chartInstances = { solar: null, fitness: null };
 let selectedF1 = new Set([14]);
 let selectedF2 = new Set([8, 15]);
 let latestSchedule = [];
-let solarChart = null;
-let gaChart = null;
+let retryAction = null;
+let latestPayload = null;
 
-function formatHour(h) {
-  return `${String(h).padStart(2, "0")}:00`;
+class ApiError extends Error {}
+
+const powerLabels = {
+  SOLAR: { icon: "☀", label: "SOLAR", className: "solar" },
+  WAPDA: { icon: "⚡", label: "WAPDA", className: "wapda" },
+  GENERATOR: { icon: "⚙", label: "GENERATOR", className: "generator" },
+  HYBRID: { icon: "◐", label: "HYBRID", className: "hybrid" },
+  UNPOWERED: { icon: "!", label: "UNPOWERED", className: "unpowered" },
+};
+
+function setText(id, value) {
+  byId(id).textContent = String(value ?? "");
 }
 
-function renderOutagePills(containerId, activeSet) {
-  const box = document.getElementById(containerId);
-  box.innerHTML = "";
-  HOURS.forEach((h) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "hour-pill" + (activeSet.has(h) ? " active" : "");
-    btn.textContent = formatHour(h);
-    btn.addEventListener("click", () => {
-      if (activeSet.has(h)) activeSet.delete(h);
-      else activeSet.add(h);
-      btn.classList.toggle("active");
+function formatHour(hour) {
+  return `${String(hour).padStart(2, "0")}:00`;
+}
+
+function formatPkr(amount) {
+  return `PKR ${Number(amount || 0).toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
+}
+
+function showError(error, retry) {
+  const banner = byId("errorBanner");
+  setText("errorTitle", error.name === "ApiError" ? "The server could not complete that request." : "The dashboard hit a problem.");
+  setText("errorMessage", error.message || "Check that the app is running, then try again.");
+  retryAction = retry || retryAction;
+  byId("retryButton").disabled = !retryAction;
+  banner.hidden = false;
+}
+
+function clearError() {
+  byId("errorBanner").hidden = true;
+  setText("errorMessage", "");
+}
+
+async function requestJSON(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch (error) {
+    throw new Error("Could not reach the local app. Check that the server is running, then retry.");
+  }
+
+  let data;
+  try {
+    data = await response.json();
+  } catch (error) {
+    throw new Error(`The server returned an unreadable response (HTTP ${response.status}).`);
+  }
+
+  if (!response.ok) {
+    const details = Array.isArray(data.details)
+      ? data.details.map((item) => item.message).filter(Boolean).join(" ")
+      : "";
+    throw new ApiError([data.message || `Request failed (HTTP ${response.status}).`, details].filter(Boolean).join(" "));
+  }
+  return data;
+}
+
+function setPipelineState(state, status) {
+  ["stepForecast", "stepShield", "stepOptimizer", "stepCrisis"].forEach((id) => {
+    byId(id).dataset.state = state;
+  });
+  setText("pipelineStatus", status);
+}
+
+function setPipelineBusy(message) {
+  setPipelineState("active", message);
+  setText("stepForecastText", "Checking the weather and estimating sunlight for each class hour…");
+  setText("stepShieldText", "Checking class, teacher, room, outage, and power rules…");
+  setText("stepOptimizerText", "Trying different timetables to find a better fit…");
+}
+
+function updatePipeline(data, crisisMode) {
+  const solar = data.solar_curve || {};
+  const peak = Object.entries(solar).reduce(
+    (best, entry) => Number(entry[1]) > Number(best[1]) ? entry : best,
+    ["12", 0],
+  );
+  const result = data.result;
+  const violations = Number(result.hard_violations || 0);
+  const weeklySavings = Number(result.baseline_comparison.cost_saved_pkr || 0) * 7;
+  const stageIds = ["stepForecast", "stepShield", "stepOptimizer", "stepCrisis"];
+  stageIds.forEach((id) => { byId(id).dataset.state = "done"; });
+
+  setText("stepForecastText", `Estimated ${Number(peak[1]).toFixed(1)} kW of solar power near ${formatHour(Number(peak[0]))}.`);
+  setText("stepShieldText", violations === 0
+    ? "Checked every class: no room, teacher, batch, or outage-power clashes."
+    : `Found ${violations} rule clash${violations === 1 ? "" : "es"} in this schedule.`);
+  setText("stepOptimizerText", `Compared the schedule with a simple baseline; estimated weekly savings are ${formatPkr(weeklySavings)}.`);
+  setText("stepCrisisText", crisisMode
+    ? "Read the alert, applied its constraints, and re-planned the schedule."
+    : "Ready to read a live outage or weather alert whenever you need one.");
+  setText("pipelineStatus", crisisMode ? "Crisis plan ready" : "Schedule ready");
+}
+
+function renderOutagePills(containerId, selected) {
+  const container = byId(containerId);
+  container.replaceChildren();
+  HOURS.forEach((hour) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "hour-pill";
+    button.textContent = formatHour(hour);
+    button.setAttribute("aria-pressed", String(selected.has(hour)));
+    button.setAttribute("aria-label", `${formatHour(hour)} outage ${selected.has(hour) ? "selected" : "not selected"}`);
+    button.addEventListener("click", () => {
+      if (selected.has(hour)) selected.delete(hour);
+      else selected.add(hour);
+      button.setAttribute("aria-pressed", String(selected.has(hour)));
+      button.setAttribute("aria-label", `${formatHour(hour)} outage ${selected.has(hour) ? "selected" : "not selected"}`);
     });
-    box.appendChild(btn);
+    container.append(button);
   });
 }
 
-function syncSliders() {
-  const pairs = [
-    ["temp", "tempVal"],
-    ["cloud", "cloudVal"],
-    ["humidity", "humidityVal"],
-    ["generations", "genVal"],
+function addOption(select, value, label) {
+  const option = document.createElement("option");
+  option.value = value;
+  option.textContent = label;
+  select.append(option);
+}
+
+function renderMetrics(metrics) {
+  const box = byId("mlMetricsBox");
+  box.replaceChildren();
+  const mode = metrics.mode === "fallback_physics" ? "Physics fallback (no ML runtime)" : "Scikit-learn model";
+  const rows = [
+    ["Active forecast", mode],
+    ["Training rows", Number(metrics.dataset_rows || 0).toLocaleString()],
   ];
-  pairs.forEach(([inputId, labelId]) => {
-    const inp = document.getElementById(inputId);
-    const lbl = document.getElementById(labelId);
-    inp.addEventListener("input", () => {
-      lbl.textContent = inp.value;
-    });
+  Object.entries(metrics.comparison || {}).forEach(([name, values]) => {
+    rows.push([`${name} · R²`, String(values.r2_score ?? "—")]);
+    rows.push(["Average error", `${values.mae_kw ?? "—"} kW MAE`]);
+  });
+  rows.forEach(([label, value]) => {
+    const row = document.createElement("div");
+    row.className = "metric-row";
+    const title = document.createElement("span");
+    title.textContent = label;
+    const result = document.createElement("strong");
+    result.textContent = value;
+    row.append(title, result);
+    box.append(row);
   });
 }
 
 async function loadInitialMeta() {
-  const [cfgRes, metRes] = await Promise.all([
-    fetch("/api/config"),
-    fetch("/api/model-metrics"),
+  const [config, metrics] = await Promise.all([
+    requestJSON("/api/config"),
+    requestJSON("/api/model-metrics"),
   ]);
-  const cfg = await cfgRes.json();
-  const met = await metRes.json();
-
-  selectedF1 = new Set(cfg.default_outages.F1 || []);
-  selectedF2 = new Set(cfg.default_outages.F2 || []);
+  selectedF1 = new Set(config.default_outages.F1 || []);
+  selectedF2 = new Set(config.default_outages.F2 || []);
   renderOutagePills("f1Outages", selectedF1);
   renderOutagePills("f2Outages", selectedF2);
 
-  const batchSel = document.getElementById("batchFilter");
-  (cfg.batches || []).forEach((b) => {
-    const opt = document.createElement("option");
-    opt.value = b;
-    opt.textContent = b;
-    batchSel.appendChild(opt);
-  });
-
-  const mlBox = document.getElementById("mlMetricsBox");
-  const comp = met.comparison || {};
-  let html = `<div class="ml-row"><span>Selected Model</span><strong>${met.selected_model || "N/A"}</strong></div>`;
-  html += `<div class="ml-row"><span>Dataset Rows</span><span>${met.dataset_rows || 0} (80/20 split)</span></div>`;
-  Object.entries(comp).forEach(([name, vals]) => {
-    html += `<div class="ml-row"><span>${name}</span><span>R&sup2;=${vals.r2_score} | MAE=${vals.mae_kw} kW</span></div>`;
-  });
-  mlBox.innerHTML = html;
+  const batchSelect = byId("batchFilter");
+  (config.batches || []).forEach((batch) => addOption(batchSelect, batch, batch));
+  const roomSelect = byId("roomFilter");
+  (config.rooms || []).forEach((room) => addOption(roomSelect, room.id, `${room.id} · ${room.name}`));
+  renderMetrics(metrics);
 }
 
-function updateKPIs(result) {
-  const e = result.energy_summary;
-  const b = result.baseline_comparison;
+function updateKpis(result) {
+  const energy = result.energy_summary;
+  const baseline = result.baseline_comparison;
+  const weeklyCost = Number(energy.total_cost_pkr || 0) * 7;
+  const weeklySavings = Number(baseline.cost_saved_pkr || 0) * 7;
+  setText("kpiSolar", `${energy.solar_utilization_pct}%`);
+  setText("kpiSolarSub", `${energy.solar_used_kwh} kWh used from ${energy.total_load_kwh} kWh scheduled`);
+  setText("kpiWeeklyCost", formatPkr(weeklyCost));
+  setText("kpiSavings", formatPkr(weeklySavings));
+  setText("kpiSavingsSub", `${formatPkr(Number(baseline.cost_saved_pkr || 0))} estimated per day`);
+  setText("kpiViolations", String(result.hard_violations));
+  const badge = byId("kpiClashBadge");
+  badge.dataset.state = Number(result.hard_violations) === 0 ? "pass" : "warn";
+  badge.textContent = Number(result.hard_violations) === 0
+    ? "✓ All hard rules passed"
+    : `! ${result.hard_violations} rule clashes to review`;
+}
 
-  document.getElementById("kpiSolar").textContent = `${e.solar_utilization_pct}%`;
-  document.getElementById("kpiSolarSub").textContent = `vs ${b.baseline_solar_pct}% static baseline (+${b.solar_utilization_gain_pct}%)`;
+function chartColors() {
+  const styles = getComputedStyle(document.documentElement);
+  return {
+    text: styles.getPropertyValue("--text-muted").trim(),
+    grid: styles.getPropertyValue("--border").trim(),
+    solar: styles.getPropertyValue("--accent-solar").trim(),
+    load: styles.getPropertyValue("--focus").trim(),
+    generator: styles.getPropertyValue("--accent-gen").trim(),
+    average: styles.getPropertyValue("--accent-wapda").trim(),
+  };
+}
 
-  document.getElementById("kpiSavings").textContent = `PKR ${b.cost_saved_pkr.toLocaleString()}`;
-  document.getElementById("kpiCostSub").textContent = `Optimized: PKR ${e.total_cost_pkr.toLocaleString()} (Base: ${b.baseline_cost_pkr.toLocaleString()})`;
+function svgNode(name, attributes, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  Object.entries(attributes || {}).forEach(([key, value]) => node.setAttribute(key, String(value)));
+  if (text !== undefined) node.textContent = String(text);
+  return node;
+}
 
-  document.getElementById("kpiDiesel").textContent = `${b.diesel_saved_liters} L`;
-  document.getElementById("kpiDieselSub").textContent = `Used: ${e.diesel_liters} L (Base: ${b.baseline_diesel_liters} L)`;
+function renderSvgChart(svg, labels, series, description) {
+  svg.replaceChildren();
+  svg.hidden = false;
+  const width = 600;
+  const height = 250;
+  const left = 48;
+  const right = 16;
+  const top = 16;
+  const bottom = 42;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const values = series.flatMap((item) => item.values.map(Number).filter(Number.isFinite));
+  const maxValue = Math.max(1, ...values);
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.append(svgNode("title", {}, description));
+  svg.append(svgNode("desc", {}, `${series.map((item) => item.label).join(", ")} across ${labels.length} values.`));
 
-  const vEl = document.getElementById("kpiViolations");
-  vEl.textContent = result.hard_violations === 0 ? "0 Clashes" : `${result.hard_violations} Issues`;
-  vEl.style.color = result.hard_violations === 0 ? "#34d399" : "#f87171";
-  document.getElementById("kpiFitnessSub").textContent = `Best GA Fitness: ${result.best_fitness}`;
+  for (let tick = 0; tick <= 4; tick += 1) {
+    const y = top + (plotHeight * tick) / 4;
+    const value = maxValue * (1 - tick / 4);
+    svg.append(svgNode("line", { x1: left, y1: y, x2: width - right, y2: y, class: "chart-grid" }));
+    svg.append(svgNode("text", { x: left - 8, y: y + 4, "text-anchor": "end" }, value.toFixed(0)));
+  }
+
+  series.forEach((item) => {
+    const points = item.values.map((value, index) => {
+      const x = left + (labels.length < 2 ? plotWidth / 2 : (plotWidth * index) / (labels.length - 1));
+      const y = top + plotHeight - (Math.max(0, Number(value)) / maxValue) * plotHeight;
+      return `${x},${y}`;
+    }).join(" ");
+    svg.append(svgNode("polyline", { points, class: item.className }));
+  });
+
+  const labelStride = Math.max(1, Math.ceil(labels.length / 6));
+  labels.forEach((label, index) => {
+    if (index % labelStride !== 0 && index !== labels.length - 1) return;
+    const x = left + (labels.length < 2 ? plotWidth / 2 : (plotWidth * index) / (labels.length - 1));
+    svg.append(svgNode("text", { x, y: height - 12, "text-anchor": "middle" }, label));
+  });
+}
+
+function showChartFallback(canvasId, svgId, labels, series, description) {
+  const canvas = byId(canvasId);
+  const svg = byId(svgId);
+  canvas.hidden = true;
+  renderSvgChart(svg, labels, series, description);
+  byId(canvasId === "solarLoadChart" ? "solarChartMode" : "gaChartMode").textContent = "Offline chart";
+  byId("chartNotice").textContent = "Chart.js could not load. The charts are shown using built-in offline graphics instead.";
+  byId("chartNotice").hidden = false;
 }
 
 function renderSolarChart(hourly) {
-  const ctx = document.getElementById("solarLoadChart").getContext("2d");
-  if (solarChart) solarChart.destroy();
-
-  const labels = hourly.map((h) => h.label.split(" - ")[0]);
-  const solarAvail = hourly.map((h) => h.solar_available_kw);
-  const campusLoad = hourly.map((h) => h.campus_load_kw);
-  const genUsed = hourly.map((h) => h.generator_used_kw);
-
-  solarChart = new Chart(ctx, {
-    type: "bar",
-    data: {
-      labels,
-      datasets: [
-        {
-          type: "line",
-          label: "Predicted Solar Available (kW)",
-          data: solarAvail,
-          borderColor: "#10b981",
-          backgroundColor: "rgba(16, 185, 129, 0.16)",
-          borderWidth: 2.5,
-          fill: true,
-          tension: 0.35,
-          order: 1,
-        },
-        {
-          type: "bar",
-          label: "Scheduled Campus Load (kW)",
-          data: campusLoad,
-          backgroundColor: "rgba(56, 189, 248, 0.72)",
-          borderRadius: 5,
-          order: 2,
-        },
-        {
-          type: "bar",
-          label: "Diesel Generator Load (kW)",
-          data: genUsed,
-          backgroundColor: "rgba(239, 68, 68, 0.85)",
-          borderRadius: 5,
-          order: 3,
-        },
-      ],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: "#cbd5e1", font: { size: 11 } } } },
-      scales: {
-        x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(51,65,85,0.35)" } },
-        y: {
-          beginAtZero: true,
-          title: { display: true, text: "Power (kW)", color: "#94a3b8" },
-          ticks: { color: "#94a3b8" },
-          grid: { color: "rgba(51,65,85,0.35)" },
+  const labels = hourly.map((item) => item.label.split(" - ")[0]);
+  const solar = hourly.map((item) => item.solar_available_kw);
+  const load = hourly.map((item) => item.campus_load_kw);
+  const generator = hourly.map((item) => item.generator_used_kw);
+  if (typeof window.Chart !== "function") {
+    showChartFallback("solarLoadChart", "solarLoadFallback", labels, [
+      { label: "Solar available", values: solar, className: "series-solar" },
+      { label: "Campus load", values: load, className: "series-load" },
+      { label: "Generator", values: generator, className: "series-gen" },
+    ], "Solar available, campus load, and generator output by hour.");
+    return;
+  }
+  try {
+    byId("solarLoadFallback").hidden = true;
+    byId("solarLoadChart").hidden = false;
+    if (chartInstances.solar) chartInstances.solar.destroy();
+    const colors = chartColors();
+    chartInstances.solar = new window.Chart(byId("solarLoadChart"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          { label: "Solar available (kW)", data: solar, borderColor: colors.solar, backgroundColor: colors.solar, tension: 0.3 },
+          { label: "Campus load (kW)", data: load, borderColor: colors.load, backgroundColor: colors.load, tension: 0.3 },
+          { label: "Generator (kW)", data: generator, borderColor: colors.generator, backgroundColor: colors.generator, borderDash: [6, 4], tension: 0.3 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: colors.text } } },
+        scales: {
+          x: { ticks: { color: colors.text }, grid: { color: colors.grid } },
+          y: { beginAtZero: true, ticks: { color: colors.text }, grid: { color: colors.grid }, title: { display: true, text: "Power (kW)", color: colors.text } },
         },
       },
-    },
-  });
+    });
+  } catch (error) {
+    showChartFallback("solarLoadChart", "solarLoadFallback", labels, [
+      { label: "Solar available", values: solar, className: "series-solar" },
+      { label: "Campus load", values: load, className: "series-load" },
+      { label: "Generator", values: generator, className: "series-gen" },
+    ], "Solar available, campus load, and generator output by hour.");
+  }
 }
 
-function renderGAChart(history) {
-  const ctx = document.getElementById("gaChart").getContext("2d");
-  if (gaChart) gaChart.destroy();
-
-  const labels = history.map((h) => `G${h.generation}`);
-  const bestFit = history.map((h) => h.best_fitness);
-  const avgFit = history.map((h) => h.avg_fitness);
-
-  gaChart = new Chart(ctx, {
-    type: "line",
-    data: {
-      labels,
-      datasets: [
-        {
-          label: "Best Chromosome Fitness",
-          data: bestFit,
-          borderColor: "#38bdf8",
-          borderWidth: 2.5,
-          pointRadius: 0,
-          tension: 0.25,
-        },
-        {
-          label: "Population Avg Fitness",
-          data: avgFit,
-          borderColor: "#f59e0b",
-          borderDash: [4, 4],
-          borderWidth: 1.8,
-          pointRadius: 0,
-          tension: 0.25,
-        },
-      ],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: "#cbd5e1", font: { size: 11 } } } },
-      scales: {
-        x: { ticks: { color: "#94a3b8", maxTicksLimit: 10 }, grid: { color: "rgba(51,65,85,0.35)" } },
-        y: {
-          title: { display: true, text: "Fitness Score", color: "#94a3b8" },
-          ticks: { color: "#94a3b8" },
-          grid: { color: "rgba(51,65,85,0.35)" },
+function renderFitnessChart(history) {
+  const labels = history.map((item) => `R${item.generation}`);
+  const best = history.map((item) => item.best_fitness);
+  const average = history.map((item) => item.avg_fitness);
+  if (typeof window.Chart !== "function") {
+    showChartFallback("gaChart", "gaFallback", labels, [
+      { label: "Best score", values: best, className: "series-best" },
+      { label: "Average score", values: average, className: "series-average" },
+    ], "Best and average genetic optimizer fitness by round.");
+    return;
+  }
+  try {
+    byId("gaFallback").hidden = true;
+    byId("gaChart").hidden = false;
+    if (chartInstances.fitness) chartInstances.fitness.destroy();
+    const colors = chartColors();
+    chartInstances.fitness = new window.Chart(byId("gaChart"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          { label: "Best timetable score", data: best, borderColor: colors.solar, backgroundColor: colors.solar, pointRadius: 0, tension: 0.25 },
+          { label: "Population average", data: average, borderColor: colors.average, backgroundColor: colors.average, borderDash: [6, 4], pointRadius: 0, tension: 0.25 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: colors.text } } },
+        scales: {
+          x: { ticks: { color: colors.text, maxTicksLimit: 8 }, grid: { color: colors.grid } },
+          y: { ticks: { color: colors.text }, grid: { color: colors.grid }, title: { display: true, text: "Fitness score", color: colors.text } },
         },
       },
-    },
-  });
+    });
+  } catch (error) {
+    showChartFallback("gaChart", "gaFallback", labels, [
+      { label: "Best score", values: best, className: "series-best" },
+      { label: "Average score", values: average, className: "series-average" },
+    ], "Best and average genetic optimizer fitness by round.");
+  }
+}
+
+function addCell(row, value, className) {
+  const cell = document.createElement("td");
+  if (className) cell.className = className;
+  cell.textContent = String(value ?? "—");
+  row.append(cell);
+  return cell;
+}
+
+function renderPowerBadge(source) {
+  const details = powerLabels[source] || { icon: "?", label: String(source || "UNKNOWN"), className: "unpowered" };
+  const badge = document.createElement("span");
+  badge.className = `power-badge ${details.className}`;
+  badge.setAttribute("aria-label", `Power source: ${details.label}`);
+  badge.textContent = `${details.icon} ${details.label}`;
+  return badge;
 }
 
 function renderTable() {
-  const batchVal = document.getElementById("batchFilter").value;
-  const srcVal = document.getElementById("sourceFilter").value;
-  const tbody = document.getElementById("timetableBody");
-
-  const filtered = latestSchedule.filter((item) => {
-    const okBatch = batchVal === "ALL" || item.batch === batchVal;
-    const okSrc = srcVal === "ALL" || item.power_source === srcVal;
-    return okBatch && okSrc;
-  });
+  const selectedBatch = byId("batchFilter").value;
+  const selectedRoom = byId("roomFilter").value;
+  const body = byId("timetableBody");
+  const filtered = latestSchedule.filter((item) =>
+    (selectedBatch === "ALL" || item.batch === selectedBatch)
+    && (selectedRoom === "ALL" || item.room_id === selectedRoom),
+  );
+  body.replaceChildren();
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="empty">No scheduled sessions match this filter.</td></tr>`;
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 7;
+    cell.className = "empty-cell";
+    cell.textContent = latestSchedule.length
+      ? "No scheduled classes match these filters. Choose another batch or room."
+      : "No schedule is available yet. Build a timetable to see classes here.";
+    row.append(cell);
+    body.append(row);
+    setText("timetableCount", "No matching classes");
     return;
   }
 
-  tbody.innerHTML = filtered
-    .map(
-      (it) => `
-      <tr>
-        <td><strong>${it.time_label}</strong></td>
-        <td><strong>${it.code}</strong> &mdash; ${it.title}</td>
-        <td>${it.batch}</td>
-        <td>${it.instructor}</td>
-        <td>${it.room_name} (${it.feeder})</td>
-        <td>${it.load_kw.toFixed(1)} kW</td>
-        <td><span class="badge ${it.power_source}">${it.power_source}</span></td>
-      </tr>`
-    )
-    .join("");
+  filtered.forEach((item) => {
+    const row = document.createElement("tr");
+    addCell(row, item.time_label);
+    const courseCell = document.createElement("td");
+    const code = document.createElement("strong");
+    code.textContent = String(item.code || "Class");
+    const title = document.createElement("span");
+    title.className = "course-title";
+    title.textContent = String(item.title || "");
+    courseCell.append(code, title);
+    row.append(courseCell);
+    addCell(row, item.batch);
+    addCell(row, item.instructor);
+    addCell(row, `${item.room_name} · ${item.feeder}`);
+    addCell(row, `${Number(item.load_kw || 0).toFixed(1)} kW`);
+    const powerCell = document.createElement("td");
+    powerCell.append(renderPowerBadge(item.power_source));
+    row.append(powerCell);
+    body.append(row);
+  });
+  setText("timetableCount", `${filtered.length} of ${latestSchedule.length} scheduled classes`);
 }
 
-function applyDashboardPayload(data) {
-  latestSchedule = data.result.schedule;
-  updateKPIs(data.result);
-  renderSolarChart(data.result.energy_summary.hourly_breakdown);
-  renderGAChart(data.result.convergence_history);
+function updateCrisisResults(data) {
+  const parsed = data.crisis_parsed;
+  const list = byId("crisisShiftList");
+  list.replaceChildren();
+  setText("crisisResultTitle", parsed.crisis_title || "Schedule updated");
+  setText("crisisResultSummary", parsed.summary || "The alert was applied to the schedule.");
+  setText("crisisResultMode", `Parser: ${parsed.mode || "Local fallback"}`);
+
+  const shifts = data.shifted_courses || [];
+  if (!shifts.length) {
+    const item = document.createElement("li");
+    item.textContent = "No class needed to move; the new power and weather rules already fit the timetable.";
+    list.append(item);
+  } else {
+    shifts.forEach((shift) => {
+      const item = document.createElement("li");
+      item.textContent = `${shift.course}: ${shift.from} → ${shift.to}. Updated power source: ${shift.new_source}. The timetable adjusted to the new alert constraints.`;
+      list.append(item);
+    });
+  }
+
+  const constraints = {
+    solar_multiplier: parsed.solar_multiplier,
+    cloud_cover_override: parsed.cloud_cover_override,
+    outages_override: parsed.outages_override,
+    unavailable_instructors: parsed.unavailable_instructors,
+  };
+  byId("crisisDetails").textContent = JSON.stringify(constraints, null, 2);
+  byId("crisisResultBox").hidden = false;
+}
+
+function applyDashboardPayload(data, crisisMode) {
+  latestPayload = data;
+  latestSchedule = Array.isArray(data.result.schedule) ? data.result.schedule : [];
+  updateKpis(data.result);
+  renderSolarChart(data.result.energy_summary.hourly_breakdown || []);
+  renderFitnessChart(data.result.convergence_history || []);
   renderTable();
+  updatePipeline(data, crisisMode);
+  if (crisisMode) updateCrisisResults(data);
+  clearError();
+}
+
+function currentWeatherPayload() {
+  return {
+    season: byId("season").value,
+    temperature_c: Number(byId("temp").value),
+    cloud_cover_pct: Number(byId("cloud").value),
+    humidity_pct: Number(byId("humidity").value),
+    f1_outages: Array.from(selectedF1).sort((a, b) => a - b),
+    f2_outages: Array.from(selectedF2).sort((a, b) => a - b),
+    generations: Number(byId("generations").value),
+  };
 }
 
 async function runOptimization() {
-  const btn = document.getElementById("optimizeBtn");
-  btn.disabled = true;
-  btn.textContent = "Optimizing with CSP + GA...";
+  const button = byId("optimizeBtn");
+  button.disabled = true;
+  button.textContent = "Searching for a smart schedule…";
+  setPipelineBusy("Optimizing timetable");
+  retryAction = runOptimization;
   try {
-    const payload = {
-      season: document.getElementById("season").value,
-      temperature_c: Number(document.getElementById("temp").value),
-      cloud_cover_pct: Number(document.getElementById("cloud").value),
-      humidity_pct: Number(document.getElementById("humidity").value),
-      f1_outages: Array.from(selectedF1).sort((a, b) => a - b),
-      f2_outages: Array.from(selectedF2).sort((a, b) => a - b),
-      generations: Number(document.getElementById("generations").value),
-    };
-    const res = await fetch("/api/optimize", {
+    const data = await requestJSON("/api/optimize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(currentWeatherPayload()),
     });
-    const data = await res.json();
-    applyDashboardPayload(data);
+    applyDashboardPayload(data, false);
+  } catch (error) {
+    showError(error, runOptimization);
+    setText("pipelineStatus", "Needs a retry");
   } finally {
-    btn.disabled = false;
-    btn.textContent = "Optimize Solar Timetable";
+    button.disabled = false;
+    button.textContent = "✦ Build my timetable";
   }
 }
 
 async function runCrisisSimulation() {
-  const msg = document.getElementById("crisisInput").value.trim();
-  if (!msg) return;
-
-  const btn = document.getElementById("crisisBtn");
-  const box = document.getElementById("crisisResultBox");
-  btn.disabled = true;
-  btn.textContent = "Parsing Crisis & Re-Optimizing...";
-
+  const message = byId("crisisInput").value.trim();
+  if (message.length < 3) {
+    byId("crisisInput").focus();
+    showError(new Error("Enter a crisis alert with at least three characters."), runCrisisSimulation);
+    return;
+  }
+  const button = byId("crisisBtn");
+  button.disabled = true;
+  button.textContent = "Reading alert and re-planning…";
+  setPipelineBusy("Applying crisis constraints");
+  retryAction = runCrisisSimulation;
   try {
-    const payload = {
-      message: msg,
-      season: document.getElementById("season").value,
-      temperature_c: Number(document.getElementById("temp").value),
-      cloud_cover_pct: Number(document.getElementById("cloud").value),
-      humidity_pct: Number(document.getElementById("humidity").value),
-      f1_outages: Array.from(selectedF1).sort((a, b) => a - b),
-      f2_outages: Array.from(selectedF2).sort((a, b) => a - b),
-      generations: Number(document.getElementById("generations").value),
-    };
-    const res = await fetch("/api/simulate-crisis", {
+    const data = await requestJSON("/api/simulate-crisis", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...currentWeatherPayload(), message }),
     });
-    const data = await res.json();
-
     selectedF1 = new Set(data.outages.F1 || []);
     selectedF2 = new Set(data.outages.F2 || []);
     renderOutagePills("f1Outages", selectedF1);
     renderOutagePills("f2Outages", selectedF2);
-
-    applyDashboardPayload(data);
-
-    const parsed = data.crisis_parsed;
-    const shifts = data.shifted_courses || [];
-    const shiftLines = shifts
-      .slice(0, 6)
-      .map((s) => `&bull; ${s.course}: ${s.from} &rarr; ${s.to} (${s.new_source})`)
-      .join("<br/>");
-
-    box.classList.remove("hidden");
-    box.innerHTML = `
-      <div><strong>${parsed.crisis_title}</strong></div>
-      <div style="color:#94a3b8; margin:3px 0 6px;">Engine: ${parsed.mode}</div>
-      <div>${parsed.summary}</div>
-      ${shifts.length ? `<div style="margin-top:8px;"><strong>Shifted Sessions (${shifts.length}):</strong><br/>${shiftLines}</div>` : ""}
-      <pre>${JSON.stringify({
-        solar_multiplier: parsed.solar_multiplier,
-        cloud_cover_override: parsed.cloud_cover_override,
-        outages_override: parsed.outages_override,
-        unavailable_instructors: parsed.unavailable_instructors,
-      }, null, 2)}</pre>
-    `;
+    applyDashboardPayload(data, true);
+  } catch (error) {
+    showError(error, runCrisisSimulation);
+    setText("pipelineStatus", "Needs a retry");
   } finally {
-    btn.disabled = false;
-    btn.textContent = "Run Crisis Re-Optimizer";
+    button.disabled = false;
+    button.textContent = "Re-plan for this alert";
   }
 }
 
-document.addEventListener("DOMContentLoaded", async () => {
-  syncSliders();
-  await loadInitialMeta();
+function syncRange(inputId, outputId) {
+  const input = byId(inputId);
+  const output = byId(outputId);
+  const update = () => { output.value = input.value; output.textContent = input.value; };
+  input.addEventListener("input", update);
+  update();
+}
 
-  document.getElementById("optimizeBtn").addEventListener("click", runOptimization);
-  document.getElementById("crisisBtn").addEventListener("click", runCrisisSimulation);
-  document.getElementById("batchFilter").addEventListener("change", renderTable);
-  document.getElementById("sourceFilter").addEventListener("change", renderTable);
+function setupTheme() {
+  const root = document.documentElement;
+  let savedTheme = "dark";
+  try {
+    const stored = localStorage.getItem("solargrid-theme");
+    if (stored === "light" || stored === "dark") savedTheme = stored;
+  } catch (error) {
+    savedTheme = "dark";
+  }
+  root.dataset.theme = savedTheme;
+  updateThemeButton(savedTheme);
+  byId("themeToggle").addEventListener("click", () => {
+    const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";
+    root.dataset.theme = nextTheme;
+    updateThemeButton(nextTheme);
+    try {
+      localStorage.setItem("solargrid-theme", nextTheme);
+    } catch (error) {
+      setText("pipelineStatus", `Using ${nextTheme} theme for this visit`);
+    }
+    if (latestSchedule.length) {
+      if (latestPayload) {
+        renderSolarChart(latestPayload.result.energy_summary.hourly_breakdown || []);
+        renderFitnessChart(latestPayload.result.convergence_history || []);
+      }
+    }
+  });
+}
 
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.getElementById("crisisInput").value = btn.dataset.msg;
+function updateThemeButton(theme) {
+  const isLight = theme === "light";
+  byId("themeToggle").setAttribute("aria-pressed", String(isLight));
+  setText("themeLabel", isLight ? "Use dark theme" : "Use light theme");
+}
+
+async function initializeDashboard() {
+  try {
+    await loadInitialMeta();
+    await runOptimization();
+  } catch (error) {
+    showError(error, initializeDashboard);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  setupTheme();
+  syncRange("temp", "tempVal");
+  syncRange("cloud", "cloudVal");
+  syncRange("humidity", "humidityVal");
+  syncRange("generations", "genVal");
+  renderOutagePills("f1Outages", selectedF1);
+  renderOutagePills("f2Outages", selectedF2);
+
+  byId("optimizeBtn").addEventListener("click", runOptimization);
+  byId("crisisBtn").addEventListener("click", runCrisisSimulation);
+  byId("retryButton").addEventListener("click", () => {
+    clearError();
+    if (retryAction) retryAction();
+  });
+  byId("batchFilter").addEventListener("change", renderTable);
+  byId("roomFilter").addEventListener("change", renderTable);
+  document.querySelectorAll(".preset-btn").forEach((button) => {
+    button.addEventListener("click", () => {
+      byId("crisisInput").value = button.dataset.msg || "";
+      byId("crisisInput").focus();
     });
   });
 
-  await runOptimization();
+  window.addEventListener("error", (event) => {
+    if (event.target instanceof HTMLScriptElement && event.target.src.includes("chart.js")) {
+      byId("chartNotice").textContent = "Chart.js is offline. The built-in charts will be used.";
+      byId("chartNotice").hidden = false;
+    }
+  }, true);
+
+  initializeDashboard();
 });
